@@ -1,0 +1,4 @@
+DUMMY TEST KEYS ONLY - generated for SecureShare format v1 golden vectors. Never use for real data.
+alice identity: secureshare-id:v1:U1NJRAEBhBzkFcbcsWoLT8CnyuokizPDO1Oyg59_0-zj_-RTDEPpVhxaYdxjcOnFcnQ2kTNnTKeIr2pyPmruFRdE56_b0g
+bob identity:   secureshare-id:v1:U1NJRAEBvpRoXdWKkwzLsjtjxAIwtMyg1wMRKqD2jYsYCaQxfWAFmYxw_tQf2v7GQv6nz5fNteRo97vQS8eE-E0ITuv3HA
+container plaintext SHA-256: 679CEB835CD146A33E02E2D73DD38B799D0880BBFC48BE3636B2DA3F4925B335
