@@ -51,7 +51,7 @@ was exercised only via the in-app picker), real WhatsApp, QR scanning with a cam
 - [ ] Send JPG, PNG, HEIC, PDF and a small video via WhatsApp **as document**; on the receiver, decrypt and
       compare SHA-256 of the saved copy with the original (`sha256sum` / `certutil -hashfile`).
 - [ ] Gallery → Share → *Encrypt & share* with 1 item and with several items.
-- [ ] WhatsApp receipt: tap document → *Open with*; fallback Share → SecureShare; fallback save + *Open encrypted file*.
+- [ ] WhatsApp receipt: tap document → *Open with*; fallback Share → Veil; fallback save + *Open encrypted file*.
 - [ ] Telegram/email as other generic targets.
 - [ ] Cancel mid-encryption; rotate the screen during each flow; kill the process during a share (`adb shell am kill app.secureshare`) and reopen.
 - [ ] Lock: background the app with "Immediately" and 30 s; preview must disappear; recents shows a blank card.

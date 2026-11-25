@@ -1,4 +1,4 @@
-# SecureShare threat model
+# Veil threat model
 
 Status: design intent for the MVP. **Not independently audited.** Do not rely on it for
 high-sensitivity material until it has been reviewed by someone other than its authors.

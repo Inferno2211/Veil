@@ -1,6 +1,7 @@
-# SecureShare wire formats (v1)
+# Veil wire formats (v1)
 
-Status: v1, frozen for the MVP. Every integer is unsigned big-endian. Every field has a fixed
+Status: v1, frozen. (Identifiers such as `SSENC`, `SSID` and `secureshare-id` come from the project's original
+name, SecureShare, and are kept for compatibility.) Every integer is unsigned big-endian. Every field has a fixed
 length or an explicit, bounded length. Parsers must reject: wrong magic, unknown version or
 suite, non-zero reserved bits, out-of-range counts or lengths, duplicate recipient IDs,
 invalid UTF-8, and **any trailing bytes**. There are no optional or repeated fields beyond
@@ -134,7 +135,7 @@ Nothing is shown, cached or written before step 7 succeeds.
 
 Format version, suite, container size (≈ file size), recipient count, recipient and sender
 identityIds (linkable across files), and the random container ID. Original file name, MIME
-type and content are encrypted. Outbound file names are `secure-<16 random hex>.ssenc`.
+type and content are encrypted. Outbound file names are `veil-<16 random hex>.ssenc`.
 
 ## 4. Local private identity file (not a wire format)
 
