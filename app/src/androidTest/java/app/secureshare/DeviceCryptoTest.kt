@@ -58,7 +58,7 @@ class DeviceCryptoTest {
         val data = ByteArray(300_000) { (it * 31).toByte() }
         val f = outbox.write(data)
         try {
-            assertTrue(f.name.matches(Regex("secure-[0-9a-f]{16}\\.ssenc")))
+            assertTrue(f.name.matches(Regex("veil-[0-9a-f]{16}\\.ssenc")))
             val uri = outbox.uriFor(f)
             assertEquals("content", uri.scheme)
             val read = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }

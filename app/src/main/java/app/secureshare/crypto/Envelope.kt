@@ -14,8 +14,8 @@ fun interface SenderDirectory {
 }
 
 sealed class DecryptError(message: String) : Exception(message) {
-    class Malformed : DecryptError("Not a valid SecureShare file, or it is damaged/truncated.")
-    class Unsupported : DecryptError("This file was made by a newer, unsupported SecureShare version.")
+    class Malformed : DecryptError("Not a valid Veil file, or it is damaged/truncated.")
+    class Unsupported : DecryptError("This file was made by a newer, unsupported Veil version.")
     class NotForYou : DecryptError("This file was not encrypted for your identity.")
     class UnknownSender(val senderIdHex: String) : DecryptError("The sender is not in your contacts. Import and verify their identity, then retry.")
     class Tampered : DecryptError("Authentication failed: the file was modified, corrupted, or not signed by the claimed sender.")

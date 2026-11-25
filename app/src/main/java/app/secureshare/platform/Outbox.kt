@@ -20,7 +20,7 @@ class Outbox(private val context: Context) {
     private val dir = File(context.filesDir, "outbox")
 
     fun write(ciphertext: ByteArray): File {
-        val name = "secure-" + ByteArray(8).also { SecureRandom().nextBytes(it) }.toHex().lowercase() + ".ssenc"
+        val name = "veil-" + ByteArray(8).also { SecureRandom().nextBytes(it) }.toHex().lowercase() + ".ssenc"
         val f = File(dir, name)
         atomicWrite(f, ciphertext)
         return f

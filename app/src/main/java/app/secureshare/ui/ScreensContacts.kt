@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.AlertDialog
@@ -97,9 +98,9 @@ fun ContactsScreen(a: Actions) {
 fun ImportContactScreen(a: Actions) {
     val st = a.vm.import
     val id = st.identity.value
-    var compared by remember { mutableStateOf(false) }
-    var inPerson by remember { mutableStateOf(false) }
     var conflictPrompt by remember { mutableStateOf(false) }
+    var verifyPrompt by remember { mutableStateOf(false) }
+    var replaceId by remember { mutableStateOf<String?>(null) }
     val contacts by a.vm.session.contacts.collectAsState()
     val replacing = st.replaceTarget.value?.let { t -> contacts.firstOrNull { it.localId == t } }
     val done = { savedId: String? ->
@@ -111,53 +112,50 @@ fun ImportContactScreen(a: Actions) {
             a.toast("Contact saved.")
         }
     }
-    ScreenScaffold(if (replacing != null) "Replace key" else "Import contact", a.snackbar, onBack = { a.vm.back() }) {
+    ScreenScaffold(if (replacing != null) "Replace key" else "New contact", a.snackbar, onBack = { a.vm.back() },
+        subtitle = if (id != null) "Their fingerprint" else null) {
         st.error.value?.let { InfoCard(it, warning = true) }
         if (id == null) {
             OutlinedButton(onClick = { a.vm.back() }) { Text("Back") }
             return@ScreenScaffold
         }
         if (replacing != null) InfoCard(
-            warning = true, title = "Key change for “${replacing.nickname}”",
-            text = "Only continue if ${replacing.nickname} told you they changed phones or reset the app. The old key is archived, and the new key must be verified.",
+            warning = true, title = "Key change for \u201C${replacing.nickname}\u201D",
+            text = "Only continue if ${replacing.nickname} told you they changed phones or reset the app. The old key is archived.",
         )
-        Text("Fingerprint", style = MaterialTheme.typography.titleSmall)
         FingerprintGrid(id.fingerprintGroups())
-        Text(
-            "Ask the owner to open My identity on their phone and read their fingerprint to you, in person or on a call where you recognise their voice. Every group must match.",
-            style = MaterialTheme.typography.bodySmall,
-        )
         OutlinedTextField(
             value = st.nickname.value, onValueChange = { st.nickname.value = it.take(40) },
-            label = { Text("Nickname (only stored on this phone)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Nickname") }, supportingText = { Text("Only stored on this phone") },
+            singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
-        CheckRow("I compared the full fingerprint with the owner", compared) { compared = it }
-        if (st.scannedInPerson.value) CheckRow("I scanned this QR directly from their phone, in person", inPerson) { inPerson = it }
-        if (!compared && !inPerson) Text("You can save without verifying, but you cannot send to this contact until you verify.", style = MaterialTheme.typography.bodySmall)
         Button(
-            enabled = st.nickname.value.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+            enabled = st.nickname.value.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = {
-                if (a.vm.nicknameConflict() != null) conflictPrompt = true
-                else done(a.vm.saveImport(compared || inPerson, null))
+                replaceId = null
+                if (a.vm.nicknameConflict() != null) conflictPrompt = true else verifyPrompt = true
             },
         ) { Text("Save contact") }
     }
     val conflict = if (conflictPrompt) a.vm.nicknameConflict() else null
-    if (conflict != null) AlertDialog(
-        onDismissRequest = { conflictPrompt = false },
-        title = { Text("Different key for “${conflict.nickname}”") },
-        text = {
-            Text(
-                "You already have a contact with this name but a DIFFERENT key. This could be a new phone — or an impostor. " +
-                    "Replacing archives the old key and requires fresh verification."
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { conflictPrompt = false; done(a.vm.saveImport(compared || inPerson, conflict.localId)) }) { Text("Replace key") }
-        },
-        dismissButton = {
-            TextButton(onClick = { conflictPrompt = false; a.vm.import.error.value = "Choose a different nickname to save as a separate contact." }) { Text("Cancel") }
-        },
+    if (conflict != null) ConfirmDialog(
+        "Different key for \u201C${conflict.nickname}\u201D",
+        "You already have a contact with this name but a different key. This could be a new phone, or an impostor. " +
+            "Replacing archives the old key.",
+        "Replace key",
+        onConfirm = { replaceId = conflict.localId; verifyPrompt = true },
+        onDismiss = { conflictPrompt = false },
+        onDismissButton = { a.vm.import.error.value = "Choose a different nickname to save as a separate contact." },
+    )
+    if (verifyPrompt) ConfirmDialog(
+        "Did you check the fingerprint?",
+        "Compare the 16 groups above with what ${st.nickname.value.trim()} sees under My identity (in person, on a call, " +
+            "or over a chat you trust). Only confirm if every group matches.\n\nYou can save now and verify later, but you can't send to unverified contacts.",
+        "They match",
+        onConfirm = { done(a.vm.saveImport(markVerified = true, replaceExistingId = replaceId)) },
+        onDismiss = { verifyPrompt = false },
+        dismissLabel = "Verify later",
+        onDismissButton = { done(a.vm.saveImport(markVerified = false, replaceExistingId = replaceId)) },
     )
 }
 
@@ -245,7 +243,7 @@ fun MyIdentityScreen(a: Actions) {
         Row(Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = {
                 val cm = a.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("SecureShare public identity", text))
+                cm.setPrimaryClip(ClipData.newPlainText("Veil public identity", text))
                 a.toast("Copied public identity.")
             }, modifier = Modifier.weight(1f).padding(end = 4.dp)) { Text("Copy") }
             OutlinedButton(onClick = { a.share(ShareIntents.publicIdentityText(text)) }, modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) { Text("Share") }

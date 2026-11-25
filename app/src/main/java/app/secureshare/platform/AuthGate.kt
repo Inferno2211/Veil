@@ -42,7 +42,7 @@ object AuthGate {
         })
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
-            .setSubtitle("Unlock your SecureShare keys")
+            .setSubtitle("Unlock your Veil keys")
             .setAllowedAuthenticators(AUTHENTICATORS)
             .setConfirmationRequired(false)
             .build()

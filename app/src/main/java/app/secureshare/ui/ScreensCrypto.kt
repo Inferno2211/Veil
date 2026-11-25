@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,7 +53,7 @@ fun EncryptScreen(a: Actions) {
     val totalSize = st.items.sumOf { it.size ?: 0L }
     val unknownSizes = st.items.any { it.size == null }
 
-    ScreenScaffold("Encrypt & share", a.snackbar, onBack = { if (!busy) a.vm.back() }) {
+    ScreenScaffold("Encrypt", a.snackbar, onBack = { if (!busy) a.vm.back() }) {
         SectionTitle("${st.items.size} item(s) · ${FileNames.humanSize(totalSize)}${if (unknownSizes) "+" else ""}")
         st.items.forEach { item ->
             Text(
@@ -107,16 +110,23 @@ fun EncryptScreen(a: Actions) {
             InfoCard(
                 title = "Encrypted ${st.outputs.size} file(s)",
                 text = "In WhatsApp (or any app), choose the chat yourself and send it as a document. " +
-                    "SecureShare does not pick or verify the chat recipient. Only the people you selected here can decrypt it.",
+                    "Veil does not pick or verify the chat recipient. Only the people you selected here can decrypt it.",
             )
-            Button(onClick = { a.shareEncrypted(st.outputs.toList()) }, modifier = Modifier.fillMaxWidth()) { Text("Share again") }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { a.shareEncrypted(st.outputs.toList()) }, modifier = Modifier.weight(1f).height(52.dp)) { Text("Share") }
+                FilledTonalButton(onClick = { a.saveEncrypted(st.outputs.toList()) }, modifier = Modifier.weight(1f).height(52.dp)) { Text("Save") }
+            }
             OutlinedButton(onClick = { a.vm.home() }, modifier = Modifier.fillMaxWidth()) { Text("Done") }
         } else {
+            val canRun = st.items.isNotEmpty() && (st.selected.isNotEmpty() || st.includeSelf.value)
             Button(
-                enabled = st.items.isNotEmpty() && (st.selected.isNotEmpty() || st.includeSelf.value),
-                modifier = Modifier.fillMaxWidth(),
+                enabled = canRun, modifier = Modifier.fillMaxWidth().height(54.dp),
                 onClick = { a.vm.runEncrypt { files -> a.shareEncrypted(files) } },
             ) { Text("Encrypt & share") }
+            FilledTonalButton(
+                enabled = canRun, modifier = Modifier.fillMaxWidth().height(52.dp),
+                onClick = { a.vm.runEncrypt { files -> a.saveEncrypted(files) } },
+            ) { Text("Encrypt & save to device") }
         }
     }
 }

@@ -3,6 +3,7 @@ package app.secureshare.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
@@ -48,6 +49,7 @@ class Actions(
     private val contactFile: ActivityResultLauncher<Array<String>>,
     private val createDoc: ActivityResultLauncher<Pair<String, String>>,
     private val chooser: ActivityResultLauncher<Intent>,
+    private val folder: ActivityResultLauncher<Uri?>,
 ) {
     /** Bytes waiting for the user to pick a SAF destination. */
     var pendingExport: ByteArray?
@@ -68,6 +70,18 @@ class Actions(
     fun share(intent: Intent) {
         external()
         try { chooser.launch(intent) } catch (e: Exception) { toast("No app available to share with.") }
+    }
+
+    /** Save encrypted outbox files without sharing: one file -> "Save as", several -> pick a folder. */
+    fun saveEncrypted(files: List<java.io.File>) {
+        if (files.isEmpty()) return
+        if (files.size == 1) {
+            val bytes = try { files[0].readBytes() } catch (e: Exception) { toast("File is no longer in the outbox."); return }
+            export(bytes, files[0].name, "application/octet-stream")
+        } else {
+            vm.pendingSaveFiles = files
+            external(); folder.launch(null)
+        }
     }
 
     fun shareEncrypted(files: List<java.io.File>) = share(ShareIntents.encryptedFiles(files.map { vm.session.outbox.uriFor(it) }))
@@ -144,9 +158,26 @@ fun AppRoot(activity: FragmentActivity, vm: MainViewModel) {
         }
     }
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { ready() }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        ready()
+        val files = vm.pendingSaveFiles
+        vm.pendingSaveFiles = emptyList()
+        if (tree != null && files.isNotEmpty()) scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                files.count { f ->
+                    try {
+                        val doc = DocumentsContract.createDocument(activity.contentResolver, parent, "application/octet-stream", f.name)
+                        doc != null && activity.contentResolver.openOutputStream(doc, "wt")?.use { it.write(f.readBytes()) } != null
+                    } catch (e: Exception) { false }
+                }
+            }
+            snackbar.showSnackbar(if (saved == files.size) "Saved $saved encrypted file(s)." else "Saved $saved of ${files.size} file(s).")
+        }
+    }
 
     val actions = remember(vm) {
-        Actions(activity, scope, vm, snackbar, media, files, encryptedFile, contactFile, createDoc, chooser)
+        Actions(activity, scope, vm, snackbar, media, files, encryptedFile, contactFile, createDoc, chooser, folder)
     }
 
     when (lock) {

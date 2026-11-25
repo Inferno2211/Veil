@@ -96,6 +96,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Decrypted bytes waiting for the user to pick an explicit SAF export destination. */
     var pendingExport: ByteArray? = null
 
+    /** Encrypted outbox files waiting for a folder choice (save without sharing). */
+    var pendingSaveFiles: List<File> = emptyList()
+
     private var encryptJob: Job? = null
 
     init {
@@ -218,13 +221,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val bytes = withContext(Dispatchers.IO) { session.uriReader.readBounded(uri, Limits.MAX_CONTAINER_BYTES) }
                 if (!ContainerHeader.hasMagic(bytes)) {
-                    decrypt.otherError.value = "This is not a SecureShare encrypted file."
+                    decrypt.otherError.value = "This is not a Veil encrypted file."
                 } else {
                     decrypt.container = bytes
                     runDecrypt()
                 }
             } catch (e: ReadError) {
-                decrypt.otherError.value = if (e is ReadError.TooLarge) "File is too large to be a SecureShare v1 file." else e.message
+                decrypt.otherError.value = if (e is ReadError.TooLarge) "File is too large to be a Veil file." else e.message
             } finally {
                 decrypt.busy.value = false
             }
@@ -272,7 +275,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             import.scannedInPerson.value = inPersonScan
             session.findByIdentity(id)?.let { import.error.value = "Already in your contacts as “${it.nickname}”." }
         } catch (e: FormatException) {
-            import.error.value = "Not a valid SecureShare identity."
+            import.error.value = "Not a valid Veil identity."
         }
     }
 
