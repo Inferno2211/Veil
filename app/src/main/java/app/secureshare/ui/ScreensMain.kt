@@ -26,6 +26,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.first
 import app.secureshare.UnlockResult
 import app.secureshare.data.SettingsRepository
 import app.secureshare.data.ThemeMode
@@ -83,21 +86,26 @@ fun OnboardingScreen(a: Actions) {
 fun UnlockScreen(a: Actions) {
     var busy by remember { mutableStateOf(false) }
     val protected = remember { a.vm.session.protectionEnabled }
+    val owner = LocalLifecycleOwner.current
     val unlock = {
-        if (!busy) {
-            busy = true
-            val load = { a.withAuth("Unlock SecureShare", { a.vm.session.unlock() }) { busy = false } }
-            // Always require an explicit authentication to unlock. Without this, a Keystore key that is
-            // still inside its auth-validity window would unwrap silently and bypass the app lock.
-            // If no screen lock exists any more, skip the prompt so the Keystore reports the invalidated key.
-            if (protected && AuthGate.available(a.activity)) a.prompt("Unlock SecureShare", onSuccess = { load() }, onFailure = { busy = false; it?.let(a::toast) })
-            else load()
-        }
+        busy = true
+        val load = { a.withAuth("Unlock SecureShare", { a.vm.session.unlock() }) { busy = false } }
+        // Always require an explicit authentication to unlock. Without this, a Keystore key that is
+        // still inside its auth-validity window would unwrap silently and bypass the app lock.
+        // If no screen lock exists any more, skip the prompt so the Keystore reports the invalidated key.
+        if (protected && AuthGate.available(a.activity)) a.prompt("Unlock SecureShare", onSuccess = { load() }, onFailure = { busy = false; it?.let(a::toast) })
+        else load()
     }
-    LaunchedEffect(Unit) { unlock() }
+    // Auto-prompt once, but only after the activity is actually RESUMED. Prompting while the activity is still
+    // coming back from the background (e.g. a share from the gallery) is silently dropped by BiometricPrompt.
+    LaunchedEffect(owner) {
+        owner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        unlock()
+    }
     ScreenScaffold("SecureShare is locked", a.snackbar) {
         Text("Authenticate to unlock your keys. Decrypted previews were cleared when the app locked.")
-        Button(onClick = unlock, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Unlock") }
+        // Never disabled: if a prompt was dismissed or lost, tapping simply shows a new one.
+        Button(onClick = unlock, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Unlock (waiting…)" else "Unlock") }
     }
 }
 

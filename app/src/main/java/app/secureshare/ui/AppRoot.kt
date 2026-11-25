@@ -102,9 +102,7 @@ fun AppRoot(activity: FragmentActivity, vm: MainViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val lock by vm.session.lock.collectAsState()
-    val epoch by vm.session.lockEpoch.collectAsState()
 
-    LaunchedEffect(epoch) { if (epoch > 0) vm.onLocked() }
     // A file opened while locked is decrypted as soon as the identity is unlocked.
     LaunchedEffect(lock) {
         if (lock is LockState.Unlocked && vm.decrypt.container != null && vm.decrypt.result.value == null && vm.decrypt.error.value == null) {

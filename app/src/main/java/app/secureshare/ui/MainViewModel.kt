@@ -25,6 +25,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -96,6 +97,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var pendingExport: ByteArray? = null
 
     private var encryptJob: Job? = null
+
+    init {
+        // Runs immediately when the session locks (even while backgrounded), before any new intent is handled.
+        viewModelScope.launch { session.lockEpoch.drop(1).collect { onLocked() } }
+    }
 
     fun navigate(s: Screen) { backStack.add(s) }
     fun back(): Boolean {

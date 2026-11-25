@@ -36,6 +36,10 @@ Bugs the emulator run found and fixed:
 3. App lock bypass within the 30 s Keystore auth-validity window — unlock now always shows BiometricPrompt first.
 4. With the screen lock removed, unlock never reached the Keystore to discover invalidation — now handled.
 5. Checkbox/switch rows only toggled on the small control — whole rows are now toggleable.
+7. (Found on a real phone, v0.1.0) Unlock button stuck greyed out after reopening from background or sharing into a
+   locked app: BiometricPrompt silently drops authenticate() before the activity is resumed. Now the auto-prompt waits
+   for RESUMED, AuthGate reports that case as a cancel, and the Unlock button is never disabled. Verified on the
+   emulator: reopen from background (3 rounds), cancel then tap Unlock, and a share intent into a locked app.
 6. Contact file saved as `.sscontact.txt` (text/plain) — now `application/octet-stream`.
 
 Not testable on the emulator: shell-granted MediaStore URIs (adb cannot grant them, so the "Encrypt & share" alias

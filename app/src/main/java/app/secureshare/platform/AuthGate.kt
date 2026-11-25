@@ -7,6 +7,7 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 
 /**
  * BiometricPrompt with strong biometrics or device PIN/pattern/password. The prompt itself is
@@ -24,6 +25,12 @@ object AuthGate {
         onSuccess: () -> Unit,
         onFailure: (message: String?) -> Unit,
     ) {
+        // BiometricPrompt silently ignores authenticate() after onSaveInstanceState (no callback ever fires),
+        // which would leave callers waiting forever. Report it as a cancellation instead.
+        if (activity.supportFragmentManager.isStateSaved || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            onFailure(null)
+            return
+        }
         val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
