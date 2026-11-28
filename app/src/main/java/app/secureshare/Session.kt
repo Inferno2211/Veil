@@ -58,6 +58,10 @@ class Session(app: Application) {
     private val _contacts = MutableStateFlow<List<Contact>>(emptyList())
     val contacts: StateFlow<List<Contact>> = _contacts.asStateFlow()
 
+    /** The contacts file exists but could not be read. The UI warns; nothing writes over it. */
+    private val _contactsUnreadable = MutableStateFlow(false)
+    val contactsUnreadable: StateFlow<Boolean> = _contactsUnreadable.asStateFlow()
+
     /** Incremented on every lock so screens can drop decrypted previews. */
     private val _lockEpoch = MutableStateFlow(0)
     val lockEpoch: StateFlow<Int> = _lockEpoch.asStateFlow()
@@ -73,6 +77,7 @@ class Session(app: Application) {
         val id = identityStore.create(requireAuth)
         contactStore.delete() // stale contacts from an earlier identity cannot be decrypted anyway
         _contacts.value = emptyList()
+        _contactsUnreadable.value = false
         _lock.value = LockState.Unlocked(id)
         UnlockResult.Ok
     } catch (e: NeedsAuthException) {
@@ -90,8 +95,9 @@ class Session(app: Application) {
             _contacts.value = try {
                 contactStore.load(id.dataAead)
             } catch (e: FormatException) {
-                emptyList() // contacts file unreadable: start empty rather than trust anything
+                emptyList() // trust nothing from it, but keep the file (see contactsUnreadable)
             }
+            _contactsUnreadable.value = contactStore.unreadable
             _lock.value = LockState.Unlocked(id)
             UnlockResult.Ok
         } catch (e: NeedsAuthException) {
@@ -135,6 +141,7 @@ class Session(app: Application) {
         contactStore.delete()
         outbox.clearAll()
         _contacts.value = emptyList()
+        _contactsUnreadable.value = false
         _lock.value = LockState.NoIdentity
         _lockEpoch.value++
     }
@@ -145,6 +152,15 @@ class Session(app: Application) {
         val id = identity ?: throw IllegalStateException("locked")
         contactStore.save(id.dataAead, list)
         _contacts.value = list
+    }
+
+    /** Explicit, user-confirmed only: keep a copy of the unreadable file and start an empty list. */
+    fun setAsideUnreadableContacts(): Boolean = try {
+        contactStore.setAside()
+        _contactsUnreadable.value = false
+        true
+    } catch (e: Exception) {
+        false
     }
 
     fun updateContact(localId: String, f: (Contact) -> Contact) =

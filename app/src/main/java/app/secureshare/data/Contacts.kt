@@ -8,6 +8,7 @@ import app.secureshare.crypto.atomicWrite
 import app.secureshare.crypto.toHex
 import com.google.crypto.tink.Aead
 import java.io.File
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 
@@ -80,19 +81,44 @@ object ContactCodec {
  * so verification state cannot be edited without the unlocked identity. Atomic writes.
  */
 class ContactStore(private val file: File) {
+    /** True after a failed [load]: the file is kept as it is and [save] refuses to write over it. */
+    var unreadable = false
+        private set
+
     fun load(aead: Aead): List<Contact> {
-        if (!file.isFile) return emptyList()
-        val pt = try {
-            aead.decrypt(file.readBytes(), AD)
+        unreadable = false
+        if (!file.exists()) return emptyList()
+        return try {
+            ContactCodec.decode(aead.decrypt(file.readBytes(), AD))
         } catch (e: GeneralSecurityException) {
+            unreadable = true
             throw FormatException("contacts authentication failed")
+        } catch (e: IOException) {
+            unreadable = true
+            throw FormatException("contacts read failed")
+        } catch (e: FormatException) {
+            unreadable = true
+            throw e
         }
-        return ContactCodec.decode(pt)
     }
 
-    fun save(aead: Aead, list: List<Contact>) = atomicWrite(file, aead.encrypt(ContactCodec.encode(list), AD))
+    fun save(aead: Aead, list: List<Contact>) {
+        check(!unreadable) { "unreadable contacts file must be set aside first" }
+        atomicWrite(file, aead.encrypt(ContactCodec.encode(list), AD))
+    }
 
-    fun delete() { file.delete() }
+    /** Explicit, user-confirmed only. Renames the unreadable file (never deletes it) so a new list can be saved. */
+    fun setAside(now: Long = System.currentTimeMillis()) {
+        check(file.renameTo(File(file.parentFile, "${file.name}.unreadable-$now"))) { "could not rename contacts file" }
+        unreadable = false
+    }
+
+    /** Identity creation and reset only: set-aside copies are useless without the old keys, so they go too. */
+    fun delete() {
+        file.delete()
+        file.parentFile?.listFiles { f -> f.name.startsWith("${file.name}.unreadable-") }?.forEach { it.delete() }
+        unreadable = false
+    }
 
     private companion object {
         val AD = "secureshare/contacts/v1".toByteArray()

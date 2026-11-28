@@ -114,7 +114,7 @@ fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boole
 }
 
 @Composable
-private fun Group(content: @Composable ColumnScope.() -> Unit) {
+fun Group(content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(color = cs.surfaceContainer, shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().border(1.dp, cs.outlineVariant, MaterialTheme.shapes.medium)) {
@@ -235,7 +235,9 @@ fun HomeScreen(a: Actions) {
                 }
                 IconButton(onClick = { a.vm.navigate(Screen.Settings) }) { Icon(VeilIcons.Settings, "Settings", tint = cs.onSurfaceVariant) }
             }
-            if (contacts.none { it.verified }) InfoCard(
+            val contactsUnreadable by a.vm.session.contactsUnreadable.collectAsState()
+            ContactsUnreadableCard(a)
+            if (!contactsUnreadable && contacts.none { it.verified }) InfoCard(
                 title = "Pair with someone first",
                 text = "Show your QR in My identity, or scan theirs in Contacts, then confirm the fingerprint together.",
             )
@@ -346,7 +348,7 @@ fun AboutScreen(a: Actions) {
         Text(THREAT_MODEL_SHORT)
         SectionTitle("How it works")
         Text(
-            "Each file gets a fresh random 256-bit key. The file is encrypted with AES-256-GCM, and the key is wrapped for each recipient " +
+            "Each encrypted document gets a fresh random 256-bit key. It can hold one file or several. It is encrypted with AES-256-GCM, and the key is wrapped for each recipient " +
                 "with HPKE (X25519, HKDF-SHA256, AES-256-GCM). The sender signs every file with Ed25519, and the app checks that signature " +
                 "against a contact you verified before showing anything. All cryptography comes from Google Tink."
         )

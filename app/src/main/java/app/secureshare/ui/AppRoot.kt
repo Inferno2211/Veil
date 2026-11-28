@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
@@ -20,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.fragment.app.FragmentActivity
 import app.secureshare.LockState
 import app.secureshare.UnlockResult
+import app.secureshare.crypto.InnerPayload
 import app.secureshare.platform.AuthGate
 import app.secureshare.platform.ShareIntents
 import kotlinx.coroutines.CoroutineScope
@@ -50,12 +52,8 @@ class Actions(
     private val createDoc: ActivityResultLauncher<Pair<String, String>>,
     private val chooser: ActivityResultLauncher<Intent>,
     private val folder: ActivityResultLauncher<Uri?>,
+    private val plainFolder: ActivityResultLauncher<Uri?>,
 ) {
-    /** Bytes waiting for the user to pick a SAF destination. */
-    var pendingExport: ByteArray?
-        get() = vm.pendingExport
-        set(v) { vm.pendingExport = v }
-
     private fun external() { vm.session.externalFlow = true }
 
     fun pickMedia() { external(); media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
@@ -63,8 +61,15 @@ class Actions(
     fun pickEncrypted() { external(); encryptedFile.launch(arrayOf("*/*")) }
     fun pickContactFile() { external(); contactFile.launch(arrayOf("*/*")) }
 
-    fun export(bytes: ByteArray, name: String, mime: String) {
-        pendingExport = bytes; external(); createDoc.launch(name to mime)
+    fun export(bytes: ByteArray, name: String, mime: String, plaintext: Boolean = false) {
+        vm.pendingExport = PendingExport(bytes, plaintext); vm.exportDropped = false
+        external(); createDoc.launch(name to mime)
+    }
+
+    /** Save several decrypted files into a folder the user picks. */
+    fun exportAll(items: List<InnerPayload>) {
+        vm.pendingPlainFiles = items; vm.exportDropped = false
+        external(); plainFolder.launch(null)
     }
 
     fun share(intent: Intent) {
@@ -111,6 +116,40 @@ class Actions(
     }
 }
 
+private fun writeTo(context: Context, uri: Uri, data: ByteArray): Boolean = try {
+    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(data) } != null
+} catch (e: Exception) {
+    false
+}
+
+private fun delete(context: Context, uri: Uri) {
+    try { DocumentsContract.deleteDocument(context.contentResolver, uri) } catch (e: Exception) { }
+}
+
+/**
+ * Remove the placeholder "Save as" created. The picker can also return an existing file the user chose to
+ * overwrite, so delete only when the provider reports a size of exactly zero.
+ */
+private fun deleteIfEmpty(context: Context, uri: Uri) {
+    val empty = try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            c.moveToFirst() && !c.isNull(0) && c.getLong(0) == 0L
+        } == true
+    } catch (e: Exception) {
+        false
+    }
+    if (empty) delete(context, uri)
+}
+
+/** Create a new document in a picked folder. The provider renames duplicates; nothing is overwritten. */
+private fun createIn(context: Context, tree: Uri, name: String, mime: String, data: () -> ByteArray): Boolean = try {
+    val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    val doc = DocumentsContract.createDocument(context.contentResolver, parent, mime.ifEmpty { "application/octet-stream" }, name)
+    doc != null && writeTo(context, doc, data()).also { ok -> if (!ok) delete(context, doc) }
+} catch (e: Exception) {
+    false
+}
+
 @Composable
 fun AppRoot(activity: FragmentActivity, vm: MainViewModel) {
     val snackbar = remember { SnackbarHostState() }
@@ -144,17 +183,17 @@ fun AppRoot(activity: FragmentActivity, vm: MainViewModel) {
         }
     }
 
+    val lockedMessage = "Veil locked before saving. Nothing was saved."
     val createDoc = rememberLauncherForActivityResult(CreateDocument()) { uri ->
         ready()
-        val data = vm.pendingExport
+        val data = vm.pendingExport?.bytes
         vm.pendingExport = null
         if (uri != null && data != null) scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                try {
-                    activity.contentResolver.openOutputStream(uri, "wt")?.use { it.write(data) } != null
-                } catch (e: Exception) { false }
-            }
+            val ok = withContext(Dispatchers.IO) { writeTo(activity, uri, data) }
             snackbar.showSnackbar(if (ok) "Saved." else "Saving failed.")
+        } else if (uri != null && vm.exportDropped) scope.launch {
+            withContext(Dispatchers.IO) { deleteIfEmpty(activity, uri) }
+            snackbar.showSnackbar(lockedMessage)
         }
     }
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { ready() }
@@ -164,20 +203,25 @@ fun AppRoot(activity: FragmentActivity, vm: MainViewModel) {
         vm.pendingSaveFiles = emptyList()
         if (tree != null && files.isNotEmpty()) scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-                files.count { f ->
-                    try {
-                        val doc = DocumentsContract.createDocument(activity.contentResolver, parent, "application/octet-stream", f.name)
-                        doc != null && activity.contentResolver.openOutputStream(doc, "wt")?.use { it.write(f.readBytes()) } != null
-                    } catch (e: Exception) { false }
-                }
+                files.count { f -> createIn(activity, tree, f.name, "application/octet-stream") { f.readBytes() } }
             }
             snackbar.showSnackbar(if (saved == files.size) "Saved $saved encrypted file(s)." else "Saved $saved of ${files.size} file(s).")
         }
     }
+    val plainFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        ready()
+        val items = vm.pendingPlainFiles
+        vm.pendingPlainFiles = emptyList()
+        if (tree != null && items.isNotEmpty()) scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                items.count { i -> createIn(activity, tree, MainViewModel.displayName(i), i.mime) { i.content } }
+            }
+            snackbar.showSnackbar(if (saved == items.size) "Saved $saved file(s)." else "Saved $saved of ${items.size} file(s).")
+        } else if (tree != null && vm.exportDropped) scope.launch { snackbar.showSnackbar(lockedMessage) }
+    }
 
     val actions = remember(vm) {
-        Actions(activity, scope, vm, snackbar, media, files, encryptedFile, contactFile, createDoc, chooser, folder)
+        Actions(activity, scope, vm, snackbar, media, files, encryptedFile, contactFile, createDoc, chooser, folder, plainFolder)
     }
 
     when (lock) {

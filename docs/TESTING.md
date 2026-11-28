@@ -3,10 +3,10 @@
 ## Automated
 | Suite | Where | Covers |
 |---|---|---|
-| `EnvelopeTest` (17) | JVM | Round trip with byte-exact SHA-256; fresh ciphertext per run; no name/MIME in the public bytes; multi-recipient + include-self; wrong recipient; unknown sender; sender impersonation; every header bit flip and sampled payload/trailer flips; truncation and trailing bytes; unsupported version/suite; malformed counts/lengths/flags; empty file; 3 000-case fuzz; strict inner parsing (invalid UTF-8, mime control chars); identity text import validation (bad base64, wrong length, zero keys). |
-| `StorageTest` (8) | JVM, fake Keystore | Identity persist/reload, no implicit overwrite, re-wrap deletes the old key, invalidated key reported (not regenerated), tampered/truncated identity file, no private key bytes in clear, encrypted contacts (wrong key / bit flip rejected), contact codec garbage, export-name sanitising (path traversal, RTL override, control chars, length). |
-| `GoldenVectorTest` | JVM | A checked-in v1 container (DUMMY keys) still decrypts and keeps its byte layout. |
-| `DeviceCryptoTest` | Device/emulator | Real Android Keystore wrap/unwrap + reported security level, 1 MiB envelope round trip, deleted Keystore key ⇒ `KeyInvalidatedException`, FileProvider serves exact bytes, bounded image decode incl. a 3.6-gigapixel PNG header bomb. |
+| `EnvelopeTest` (23) | JVM | Round trip with byte-exact SHA-256; fresh ciphertext per run; no name/MIME in the public bytes; multi-recipient + include-self; wrong recipient; unknown sender; sender impersonation; every header bit flip and sampled payload/trailer flips; truncation and trailing bytes; unsupported version/suite; malformed counts/lengths/flags; empty file; 3 000-case fuzz; strict inner parsing (invalid UTF-8, mime control chars); identity text import validation (bad base64, wrong length, zero keys); bundles (round trip, version-byte swap, tampering, strict parsing, size limits). |
+| `StorageTest` (9) | JVM, fake Keystore | Identity persist/reload, no implicit overwrite, re-wrap deletes the old key, invalidated key reported (not regenerated), tampered/truncated identity file, no private key bytes in clear, encrypted contacts (wrong key / bit flip rejected), contact codec garbage, export-name sanitising (path traversal, RTL override, control chars, length); an unreadable contacts file is kept and never overwritten. |
+| `GoldenVectorTest` | JVM | Checked-in v1 and v2 containers (DUMMY keys) still decrypt. |
+| `DeviceCryptoTest` | Device/emulator | Real Android Keystore wrap/unwrap + reported security level, 1 MiB envelope round trip, deleted Keystore key ⇒ `KeyInvalidatedException`, a 50 MiB bundle round trip inside the app heap, FileProvider serves exact bytes, bounded image decode incl. a 3.6-gigapixel PNG header bomb. |
 
 Run: `gradlew testDebugUnitTest` and `gradlew connectedDebugAndroidTest`.
 
@@ -44,6 +44,23 @@ Bugs the emulator run found and fixed:
 
 Not testable on the emulator: shell-granted MediaStore URIs (adb cannot grant them, so the "Encrypt & share" alias
 was exercised only via the in-app picker), real WhatsApp, QR scanning with a camera, biometrics, StrongBox/TEE.
+
+## Emulator run for multi-file bundles (Android 16 x86_64, debug build, 2026-11-28)
+`FLAG_SECURE` was removed from the test APK only, to allow screenshots.
+- [x] Four photos → "Send as one file" → one `.ssenc` (include-self) → saved.
+- [x] Opened as "1 of 4"; swipe forward and back; stops at the last item.
+- [x] "Save this one" and "Save all 4": SHA-256 of each file equals the original.
+- [x] Single photo still works and has no bundle toggle.
+- [x] Background with a preview open ⇒ locked; preview gone after unlock.
+- [x] Save picker left open past 5 minutes ⇒ nothing written, "Veil locked before saving" shown.
+- [x] Corrupt `contacts.bin` ⇒ warning; "Start a new contact list" keeps the old bytes under a new name.
+- [x] `DeviceCryptoTest` (4), including a 50 MiB bundle with a 576 MB large heap.
+
+After the review fixes, rechecked: both viewer layouts; a lock during "Save as" removes the empty
+placeholder, and leaves an existing file chosen for overwrite untouched.
+
+Not tested: pinch zoom inside the pager, sharing a bundle through a chat app, a real phone,
+the release (R8) build on a device, dark theme.
 
 ## Manual checklist (needs two physical phones — not yet done)
 - [ ] Both phones: create identity with protection on; check Settings → Keystore level.

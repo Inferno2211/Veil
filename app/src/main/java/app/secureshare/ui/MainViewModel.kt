@@ -1,7 +1,6 @@
 package app.secureshare.ui
 
 import android.app.Application
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +19,6 @@ import app.secureshare.data.Contact
 import app.secureshare.platform.FileNames
 import app.secureshare.platform.InputInfo
 import app.secureshare.platform.ReadError
-import app.secureshare.platform.SafeImage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +44,11 @@ class EncryptState {
     val items = mutableStateListOf<InputInfo>()
     val selected = mutableStateListOf<String>() // contact localIds
     val includeSelf = mutableStateOf(false)
+    /** With two or more items: put them all in one container (format v2) instead of one each. */
+    val asOneFile = mutableStateOf(true)
+    val knownSize get() = items.sumOf { it.size ?: 0L }
+    val tooBigForOneFile get() = knownSize > Limits.MAX_BUNDLE_BYTES
+    val bundling get() = items.size >= Limits.MIN_BUNDLE_ITEMS && asOneFile.value && !tooBigForOneFile
     val busy = mutableStateOf(false)
     val progress = mutableStateOf(0 to 0)
     val error = mutableStateOf<String?>(null)
@@ -57,13 +60,10 @@ class DecryptState {
     val error = mutableStateOf<DecryptError?>(null)
     val otherError = mutableStateOf<String?>(null)
     val result = mutableStateOf<Decrypted?>(null)
-    val image = mutableStateOf<Bitmap?>(null)
-    val text = mutableStateOf<String?>(null)
     /** Kept in memory so the user can import an unknown sender and retry. Ciphertext only. */
     var container: ByteArray? = null
     fun clear() {
-        result.value = null; image.value = null; text.value = null; error.value = null
-        otherError.value = null; container = null
+        result.value = null; error.value = null; otherError.value = null; container = null
     }
 }
 
@@ -80,6 +80,9 @@ class ImportState {
     }
 }
 
+/** Bytes waiting for a "Save as" destination. [plaintext] ones are dropped when the app locks. */
+class PendingExport(val bytes: ByteArray, val plaintext: Boolean)
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val session = (app as SecureShareApp).session
 
@@ -93,8 +96,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** True while an inbound share/view intent is being handled (survives process death via savedState flag). */
     var inboundHandled = false
 
-    /** Decrypted bytes waiting for the user to pick an explicit SAF export destination. */
-    var pendingExport: ByteArray? = null
+    /** Waiting for the user to pick an explicit SAF export destination. */
+    var pendingExport: PendingExport? = null
+
+    /** Decrypted files waiting for a folder choice ("Save all"). Plaintext: dropped when the app locks. */
+    var pendingPlainFiles: List<InnerPayload> = emptyList()
+
+    /** Set when a lock dropped a pending plaintext export, so the picker result can say so. */
+    var exportDropped = false
 
     /** Encrypted outbox files waiting for a folder choice (save without sharing). */
     var pendingSaveFiles: List<File> = emptyList()
@@ -120,8 +129,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun home() { while (backStack.size > 1) back() }
 
-    /** Lock: drop every decrypted preview immediately. */
-    fun onLocked() { decrypt.clear(); if (current == Screen.Decrypt) home() }
+    /** Lock: drop every decrypted preview and pending plaintext export immediately. */
+    fun onLocked() {
+        decrypt.clear()
+        if (pendingExport?.plaintext == true) { pendingExport = null; exportDropped = true }
+        if (pendingPlainFiles.isNotEmpty()) { pendingPlainFiles = emptyList(); exportDropped = true }
+        if (current == Screen.Decrypt) home()
+    }
 
     // ---- Inbound ------------------------------------------------------------------------
 
@@ -136,6 +150,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     home(); navigate(Screen.Decrypt); decryptUri(valid[0]); return@launch
                 }
             }
+            if (encrypt.busy.value) { snackbar.value = BUSY_MESSAGE; return@launch }
             home(); startEncrypt(valid)
         }
     }
@@ -143,11 +158,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Encrypt ------------------------------------------------------------------------
 
     fun resetEncrypt() {
-        encrypt.items.clear(); encrypt.selected.clear(); encrypt.includeSelf.value = false
+        encrypt.items.clear(); encrypt.selected.clear(); encrypt.includeSelf.value = false; encrypt.asOneFile.value = true
         encrypt.error.value = null; encrypt.outputs.clear(); encrypt.progress.value = 0 to 0
     }
 
     fun startEncrypt(uris: List<Uri>) {
+        if (encrypt.busy.value) { snackbar.value = BUSY_MESSAGE; return }
         resetEncrypt()
         viewModelScope.launch {
             val infos = withContext(Dispatchers.IO) {
@@ -166,7 +182,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return contacts.map { it.identity } + listOfNotNull(if (encrypt.includeSelf.value) me else null)
     }
 
-    /** Encrypts items one at a time into the outbox; calls [onReady] with outbox files for the chooser. */
+    /** Encrypts into the outbox, as one bundle or one container per item; calls [onReady] with outbox files for the chooser. */
     fun runEncrypt(onReady: (List<File>) -> Unit) {
         if (encrypt.busy.value) return
         val me = session.identity ?: return
@@ -176,25 +192,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val recips = recipients()
         if (recips.isEmpty()) { encrypt.error.value = "Choose at least one recipient."; return }
         val items = encrypt.items.toList()
+        val bundle = encrypt.bundling
         encrypt.busy.value = true; encrypt.error.value = null; encrypt.outputs.clear()
         encryptJob = viewModelScope.launch {
             val produced = mutableListOf<File>()
             try {
                 withContext(Dispatchers.IO) {
-                    items.forEachIndexed { i, item ->
-                        ensureActive()
-                        encrypt.progress.value = i to items.size
+                    fun read(item: InputInfo): InnerPayload {
                         val bytes = session.uriReader.readBounded(item.uri, Limits.MAX_CONTENT_BYTES)
-                        val payload = InnerPayload(InnerPayload.clampName(item.displayName), InnerPayload.clampMime(item.mime), bytes)
-                        val ct = Envelope.encrypt(me, recips, payload)
-                        bytes.fill(0)
-                        ensureActive()
-                        produced += session.outbox.write(ct)
+                        return InnerPayload(InnerPayload.clampName(item.displayName), InnerPayload.clampMime(item.mime), bytes)
+                    }
+                    if (bundle) {
+                        val payloads = ArrayList<InnerPayload>(items.size)
+                        try {
+                            var total = 0L
+                            items.forEachIndexed { i, item ->
+                                ensureActive()
+                                encrypt.progress.value = i to items.size
+                                val p = read(item)
+                                payloads += p
+                                total += p.content.size
+                                // Providers may report no size or a wrong one, so check what was actually read.
+                                if (total > Limits.MAX_BUNDLE_BYTES) throw BundleTooLarge()
+                            }
+                            encrypt.progress.value = items.size to items.size
+                            val ct = Envelope.encryptBundle(me, recips, payloads)
+                            ensureActive()
+                            produced += session.outbox.write(ct)
+                        } finally {
+                            payloads.forEach { it.content.fill(0) }
+                        }
+                    } else {
+                        items.forEachIndexed { i, item ->
+                            ensureActive()
+                            encrypt.progress.value = i to items.size
+                            val payload = read(item)
+                            val ct = Envelope.encrypt(me, recips, payload)
+                            payload.content.fill(0)
+                            ensureActive()
+                            produced += session.outbox.write(ct)
+                        }
                     }
                 }
                 encrypt.progress.value = items.size to items.size
                 encrypt.outputs.addAll(produced)
                 onReady(produced)
+            } catch (e: BundleTooLarge) {
+                encrypt.error.value = "Together these files are over ${Limits.MAX_BUNDLE_BYTES / (1024 * 1024)} MiB. " +
+                    "Turn off “Send as one file”."
             } catch (e: ReadError) {
                 session.outbox.delete(produced); encrypt.error.value = e.message
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -209,6 +254,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    private class BundleTooLarge : Exception()
 
     fun cancelEncrypt() { encryptJob?.cancel() }
 
@@ -228,6 +275,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: ReadError) {
                 decrypt.otherError.value = if (e is ReadError.TooLarge) "File is too large to be a Veil file." else e.message
+            } catch (e: OutOfMemoryError) {
+                decrypt.otherError.value = "Not enough memory to open this file."
             } finally {
                 decrypt.busy.value = false
             }
@@ -245,18 +294,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         decrypt.error.value = null
         try {
             val d = withContext(Dispatchers.Default) { Envelope.decrypt(me, session.senderDirectory, c) }
-            val mime = d.payload.mime
-            val content = d.payload.content
-            val img = if (mime.startsWith("image/") || mime.isEmpty()) withContext(Dispatchers.Default) { SafeImage.decode(content) } else null
-            val txt = if (img == null && mime.startsWith("text/") && content.size <= MAX_TEXT_PREVIEW) {
-                try { app.secureshare.crypto.strictUtf8(content) } catch (e: FormatException) { null }
-            } else null
+            // Locked, left the screen or opened another file meanwhile: drop the plaintext.
+            if (session.identity !== me || decrypt.container !== c) return
             decrypt.result.value = d
-            decrypt.image.value = img
-            decrypt.text.value = txt
-            if (decrypt.error.value == null) decrypt.container = null // no longer needed
+            decrypt.container = null // no longer needed
         } catch (e: DecryptError) {
-            decrypt.error.value = e
+            if (decrypt.container === c) decrypt.error.value = e
         } catch (e: OutOfMemoryError) {
             decrypt.otherError.value = "Not enough memory to open this file."
         }
@@ -300,7 +343,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 c.localId
             }
         } catch (e: Exception) {
-            import.error.value = "Could not save the contact."; null
+            import.error.value = if (session.contactsUnreadable.value) "Your contact list could not be read. Open Contacts first."
+            else "Could not save the contact."
+            null
         }
     }
 
@@ -322,7 +367,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_ITEMS = 20
-        const val MAX_TEXT_PREVIEW = 256 * 1024
-        fun displayName(d: Decrypted) = FileNames.sanitize(d.payload.name)
+        private const val BUSY_MESSAGE = "Finish or cancel the current encryption first."
+        fun displayName(item: InnerPayload) = FileNames.sanitize(item.name)
     }
 }

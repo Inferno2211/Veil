@@ -22,7 +22,7 @@ came from you and wasn't modified, and shows it in a private viewer.
 - 🖼️ **Bit-exact.** No recompression: the decrypted file is identical to the original.
 - 🫥 **Private viewer.** Screenshots are blocked, nothing is written to disk, and the app auto-locks with fingerprint / PIN.
 
-> **Status:** early release (v0.2). **Not independently audited.** Read the
+> **Status:** early release (v0.3). **Not independently audited.** Read the
 > [threat model](docs/THREAT_MODEL.md) before trusting it with anything sensitive.
 
 ## How it works (short version)
@@ -55,6 +55,7 @@ Both people need Veil installed.
    **Contacts → Scan QR**. Give the contact a nickname and **compare the 16-group fingerprint** with them:
    in person, on a call, or over a chat you trust. Tap **They match**. Then swap roles.
 3. **Send:** in your gallery tap **Share → Veil & share**, or use **Veil photos & videos** in the app.
+   With several items, leave **Send as one file** on to get a single document.
    Pick the recipient, then **Encrypt & share** and choose WhatsApp (it is sent as a document), or
    **Encrypt & save to device**.
 4. **Receive:** tap the document in WhatsApp → **Open with Veil**. If WhatsApp doesn't offer that,
@@ -65,7 +66,8 @@ Both people need Veil installed.
 
 ## Limitations
 
-- 25 MiB per file (no streaming encryption for large videos yet); each selected item becomes its own `.ssenc`.
+- 25 MiB per file (no streaming encryption for large videos yet). Several files can go into one `.ssenc`
+  of up to 50 MiB in total, which needs Veil 0.3 or later to open; otherwise each item becomes its own file.
 - **No backup or recovery.** Uninstalling, clearing app data, losing the phone, or removing the screen lock
   loses your keys and access to old files.
 - Metadata stays visible: the chat app sees who, when and roughly how big. Recipient/sender key IDs in the
@@ -100,7 +102,7 @@ app/src/main/java/app/secureshare/
   ui/        Compose screens, theme, ViewModel
 app/src/test/        unit tests + golden vectors (DUMMY test keys only)
 app/src/androidTest/ on-device tests (real Keystore, FileProvider, image-bomb limits)
-docs/                HOW_IT_WORKS, WIRE_FORMAT, THREAT_MODEL, TESTING, RELEASE, DEVIATIONS
+docs/                ARCHITECTURE, DEVELOPMENT, HOW_IT_WORKS, WIRE_FORMAT, THREAT_MODEL, TESTING, RELEASE, DEVIATIONS
 ```
 
 The internal package/application ID is `app.secureshare` and the format identifiers use

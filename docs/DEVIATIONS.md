@@ -14,6 +14,7 @@ None of these weaken the cryptography. Most remove dependencies, following the "
 | Optional scheduled outbox cleanup | Cleanup on every launch + "Clear outbox now" | Avoids WorkManager. Files older than 24 h are removed at the next start. |
 | Biometric auth validity window "short / configurable" | Fixed 30 s Keystore validity; keysets unwrapped once per unlock and kept in memory until lock | Simple and robust; the configurable part is the *app lock* timeout (immediately / 30 s / 1 min / 5 min). |
 | Multi-recipient (listed as phase 2) | Implemented in v1 (up to 16 recipients) | Same code path as include-self; no extra complexity. |
+| Batch manifest (phase 2) | Container version 2: a flat list of files in one encrypted payload, 50 MiB total; not a zip | No archive parser, so no zip bombs or path traversal. Everything is still held in memory, so the app sets `largeHeap`. |
 | Text preview (phase 2) | Implemented for `text/*` up to 256 KiB (strict UTF-8) | Trivial and safe. PDF preview remains phase 2. |
 | Locking while a system picker/chooser is open | Locking is suspended while an app-launched picker/chooser is in front, with a 5-minute ceiling | Otherwise "lock immediately" would wipe the flow every time the photo picker opens. |
 | (Hardening beyond spec) | Unlock always shows BiometricPrompt before unwrapping keys, even if the Keystore key is still inside its 30 s validity window | Otherwise the background lock could be bypassed shortly after an authentication (found on the emulator). |

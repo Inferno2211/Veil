@@ -116,6 +116,27 @@ class StorageTest {
     }
 
     @Test
+    fun unreadableContactsFileIsKeptAndNeverOverwritten() {
+        val me = PrivateIdentity.generate()
+        val dir = tmp.newFolder()
+        val f = java.io.File(dir, "contacts.bin")
+        val garbage = ByteArray(64) { 5 }
+        f.writeBytes(garbage)
+        val store = ContactStore(f)
+        try { store.load(me.dataAead); fail() } catch (e: FormatException) {}
+        assertTrue(store.unreadable)
+        try { store.save(me.dataAead, emptyList()); fail() } catch (e: IllegalStateException) {}
+        assertArrayEquals(garbage, f.readBytes())
+        store.setAside(now = 42)
+        assertFalse(store.unreadable)
+        assertArrayEquals(garbage, java.io.File(dir, "contacts.bin.unreadable-42").readBytes())
+        store.save(me.dataAead, emptyList())
+        assertEquals(emptyList<Contact>(), store.load(me.dataAead))
+        store.delete()
+        assertEquals(0, dir.listFiles()!!.size)
+    }
+
+    @Test
     fun contactCodecRejectsGarbage() {
         val good = ContactCodec.encode(listOf(Contact("aa", "n", PrivateIdentity.generate().public, true, 1)))
         for (n in listOf(0, 4, 5, 10, good.size - 1)) {

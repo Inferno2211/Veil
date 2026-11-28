@@ -72,10 +72,34 @@ private fun PasteDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
     )
 }
 
+/** Shown while the contacts file cannot be read. Nothing overwrites it without this confirmation. */
+@Composable
+fun ContactsUnreadableCard(a: Actions) {
+    val unreadable by a.vm.session.contactsUnreadable.collectAsState()
+    if (!unreadable) return
+    var confirm by remember { mutableStateOf(false) }
+    InfoCard(
+        title = "Your contacts could not be read",
+        text = "The file is damaged or unreadable. Veil has left it untouched and will not save over it. " +
+            "Restarting the app tries again.",
+        warning = true,
+    )
+    OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Start a new contact list…") }
+    if (confirm) ConfirmDialog(
+        "Start a new contact list?",
+        "The unreadable file is kept on this phone under another name. You will need to import and verify your contacts again.",
+        "Start new list",
+        onConfirm = { if (!a.vm.session.setAsideUnreadableContacts()) a.toast("Could not move the old file.") },
+        onDismiss = { confirm = false },
+        destructive = true,
+    )
+}
+
 @Composable
 fun ContactsScreen(a: Actions) {
     val contacts by a.vm.session.contacts.collectAsState()
     ScreenScaffold("Contacts", a.snackbar, onBack = { a.vm.back() }) {
+        ContactsUnreadableCard(a)
         Text("Add someone by importing their public identity, then verify their fingerprint in person or over a trusted call.")
         ImportSources(a)
         if (contacts.isEmpty()) Text("No contacts yet.", style = MaterialTheme.typography.bodySmall)

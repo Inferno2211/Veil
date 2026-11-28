@@ -1,6 +1,6 @@
-# Veil wire formats (v1)
+# Veil wire formats (v1, v2)
 
-Status: v1, frozen. (Identifiers such as `SSENC`, `SSID` and `secureshare-id` come from the project's original
+Status: v1 (one file) and v2 (bundle of files), both frozen. (Identifiers such as `SSENC`, `SSID` and `secureshare-id` come from the project's original
 name, SecureShare, and are kept for compatibility.) Every integer is unsigned big-endian. Every field has a fixed
 length or an explicit, bounded length. Parsers must reject: wrong magic, unknown version or
 suite, non-zero reserved bits, out-of-range counts or lengths, duplicate recipient IDs,
@@ -55,7 +55,7 @@ off      len field
  28       16 senderId        identityId of the signing sender
  44        1 recipientCount  n, 1 ≤ n ≤ 16
  45     96·n recipients[i]:  recipientId (16) || wrappedKey (80)
- 45+96n    4 payloadLength   length of the payload ciphertext, 28 < L ≤ MAX_PAYLOAD_CT
+ 45+96n    4 payloadLength   length of the payload ciphertext, 28 < L ≤ the maximum for this version
 Body
            L payload         Tink AES-GCM output: iv (12) || ciphertext || tag (16)
 Trailer
@@ -107,7 +107,7 @@ unambiguous. Header → payload AAD → signature is a one-way chain with no cir
 ```
 off len field
   0   1 innerVersion 0x01
-  1   1 kind         0x01 = single file (0x02 reserved for a future batch manifest)
+  1   1 kind         0x01 = single file (0x02 = bundle, only in a version 0x02 container, section 3.7)
   2   2 nameLength   0 ≤ k ≤ 255
   4   k name         UTF-8 (strict decode), original display name — never trusted as a path
 4+k   1 mimeLength   0 ≤ m ≤ 127
@@ -137,6 +137,43 @@ Format version, suite, container size (≈ file size), recipient count, recipien
 identityIds (linkable across files), and the random container ID. Original file name, MIME
 type and content are encrypted. Outbound file names are `veil-<16 random hex>.ssenc`.
 
+### 3.7 Version 0x02: bundle
+
+A bundle carries several files in one container. Writers use it only for two or more files; a single
+file is always written as version 0x01.
+
+The container is identical to sections 3 to 3.3 and 3.5 with these differences:
+
+* The header `version` byte is 0x02. The suite stays 0x01. The same byte appears in `info_R`.
+  The `/v1/` in the domain-separation strings names the scheme and does not change.
+* The inner plaintext is:
+
+```
+off len field
+  0   1 innerVersion 0x02
+  1   1 kind         0x02 = bundle
+  2   1 itemCount    2 ≤ n ≤ 100
+then n items, each:
+      2 nameLength    0 ≤ k ≤ 255
+      k name          UTF-8 (strict decode)
+      1 mimeLength    0 ≤ m ≤ 127
+      m mime          printable US-ASCII (0x21–0x7E)
+      4 contentLength
+      c content       exact original bytes
+```
+
+The maximum `payloadLength` is 26 214 819 for version 0x01 (12 + 391 + 26 214 400 + 16) and
+52 467 731 for version 0x02 (12 + 3 + 100 × 389 + 52 428 800 + 16).
+
+Each content is at most 25 MiB and all contents together at most 50 MiB (52 428 800). There are no
+trailing bytes. Item order is preserved. Names may repeat; they are labels, never paths. This is not
+an archive format: there are no directories, compression or optional fields.
+
+The version byte and inner version must agree: a v1 container holds only inner kind 0x01 and a v2
+container only inner kind 0x02. Because the version byte is covered by the HPKE info, the GCM
+associated data and the signature, it cannot be changed after sealing. Apps that know only v1
+report a v2 file as made by a newer version.
+
 ## 4. Local private identity file (not a wire format)
 
 `files/identity/identity.bin`, written atomically (temp file + fsync + rename):
@@ -154,9 +191,10 @@ under a new Keystore key (toggling device-lock protection) without ambiguity.
 
 `files/contacts.bin` = local-data AEAD(`ContactCodec` bytes, AD = `secureshare/contacts/v1`).
 Public data only, but encrypted and authenticated so verification flags cannot be edited without
-the unlocked identity.
+the unlocked identity. If the file cannot be read, the app leaves it in place and refuses to save.
+After the user confirms a new list, it is renamed to `contacts.bin.unreadable-<millis>`.
 
 ## 5. Future versions
 
-Batch manifests (kind 0x02), streaming (Tink Streaming AEAD) and password mode must use a new
-`suite` or `version` value. v1 parsers reject them rather than guessing.
+Streaming (Tink Streaming AEAD) and password mode must use a new `suite` or `version` value.
+Existing parsers reject them rather than guessing.

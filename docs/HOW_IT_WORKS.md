@@ -92,6 +92,10 @@ Step by step:
 6. **Output.** Header + encrypted payload + 64-byte signature are written to a file called
    `veil-<random>.ssenc`, which you share through WhatsApp (as a document) or save to your phone.
 
+When you select several files you can **send them as one file** (up to 50 MiB together). Their
+names, types and bytes are all inside the single encrypted payload, so the outside shows one file
+and not how many are in it. The recipient needs Veil 0.3 or later.
+
 ## 5. Receiving a file
 
 The receiver's Veil checks everything **before** showing a single pixel, and fails closed:
@@ -106,7 +110,8 @@ The receiver's Veil checks everything **before** showing a single pixel, and fai
 5. **Unwrap `K`** with your private X25519 key via HPKE.
 6. **Decrypt** the file with AES-256-GCM. The tag check covers the payload and the header.
 7. **Show it** in a private in-app viewer, with screenshots blocked and nothing written to disk.
-   Saving a normal copy to your gallery or files is a separate, explicit action with a warning.
+   A file with several items shows them one at a time ("1 of 10"); swipe to move between them.
+   Saving normal copies (one, or all) is a separate, explicit action with a warning.
 
 The decrypted bytes are exactly the original bytes. Veil never re-compresses photos.
 

@@ -32,7 +32,7 @@ object SafeImage {
 
     class TooLarge : Exception("image dimensions too large")
 
-    fun decode(bytes: ByteArray): Bitmap? = try {
+    fun decode(bytes: ByteArray, maxOutputPixels: Long = MAX_OUTPUT_PIXELS): Bitmap? = try {
         val src = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
         ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
             val w = info.size.width.toLong()
@@ -42,7 +42,7 @@ object SafeImage {
             val maxSide = maxOf(w, h)
             if (maxSide > MAX_DIMENSION) scale = MAX_DIMENSION.toDouble() / maxSide
             val px = w * h * scale * scale
-            if (px > MAX_OUTPUT_PIXELS) scale *= Math.sqrt(MAX_OUTPUT_PIXELS / px)
+            if (px > maxOutputPixels) scale *= Math.sqrt(maxOutputPixels / px)
             if (scale < 1.0) decoder.setTargetSize(maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()))
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = false

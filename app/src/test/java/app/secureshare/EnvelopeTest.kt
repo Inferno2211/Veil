@@ -1,5 +1,6 @@
 package app.secureshare
 
+import app.secureshare.crypto.BundlePayload
 import app.secureshare.crypto.ContainerHeader
 import app.secureshare.crypto.DecryptError
 import app.secureshare.crypto.Envelope
@@ -128,7 +129,7 @@ class EnvelopeTest {
     @Test
     fun unsupportedVersionReported() {
         val c = Envelope.encrypt(alice, listOf(bob.public), item)
-        val t = c.copyOf(); t[8] = 2
+        val t = c.copyOf(); t[8] = 3
         expect<DecryptError.Unsupported> { Envelope.decrypt(bob, dir(alice.public), t) }
         val s = c.copyOf(); s[9] = 9
         expect<DecryptError.Unsupported> { Envelope.decrypt(bob, dir(alice.public), s) }
@@ -214,6 +215,75 @@ class EnvelopeTest {
         // all-zero keys
         val zero = PublicIdentity.fromKeys(ByteArray(32), ByteArray(32))
         expectFormat { PublicIdentity.validate(zero) }
+    }
+
+    private val bundleItems = listOf(
+        InnerPayload("one.jpg", "image/jpeg", Random(2).nextBytes(5_000)),
+        InnerPayload("zwei-ü.png", "image/png", Random(3).nextBytes(7_000)),
+        InnerPayload("", "", ByteArray(0)),
+    )
+
+    @Test
+    fun bundleRoundTripKeepsOrderNamesAndBytes() {
+        val c = Envelope.encryptBundle(alice, listOf(bob.public, alice.public), bundleItems)
+        assertEquals(ContainerHeader.VERSION_BUNDLE, ParsedContainer.parse(c).header.version)
+        assertFalse(String(c, Charsets.ISO_8859_1).contains("one.jpg"))
+        for (r in listOf(bob, alice)) {
+            val d = Envelope.decrypt(r, dir(alice.public), c)
+            assertEquals(bundleItems.map { it.name }, d.items.map { it.name })
+            assertEquals(bundleItems.map { it.mime }, d.items.map { it.mime })
+            bundleItems.zip(d.items).forEach { (a, b) -> assertArrayEquals(a.content, b.content) }
+        }
+    }
+
+    @Test
+    fun singleFileStaysVersionOne() {
+        val c = Envelope.encrypt(alice, listOf(bob.public), item)
+        assertEquals(ContainerHeader.VERSION, ParsedContainer.parse(c).header.version)
+    }
+
+    @Test
+    fun bundleVersionByteCannotBeSwapped() {
+        val v1 = Envelope.encrypt(alice, listOf(bob.public), item).also { it[8] = 2 }
+        expect<DecryptError.Tampered> { Envelope.decrypt(bob, dir(alice.public), v1) }
+        val v2 = Envelope.encryptBundle(alice, listOf(bob.public), bundleItems).also { it[8] = 1 }
+        expect<DecryptError.Tampered> { Envelope.decrypt(bob, dir(alice.public), v2) }
+    }
+
+    @Test
+    fun bundleTamperingAndTruncationRejected() {
+        val c = Envelope.encryptBundle(alice, listOf(bob.public), bundleItems)
+        for (i in (0 until c.size step 97) + (c.size - 1)) {
+            val t = c.copyOf(); t[i] = (t[i].toInt() xor 1).toByte()
+            try { Envelope.decrypt(bob, dir(alice.public), t); fail("bit flip at $i accepted") } catch (e: DecryptError) {}
+        }
+        expect<DecryptError.Malformed> { Envelope.decrypt(bob, dir(alice.public), c.copyOf(c.size - 1)) }
+        expect<DecryptError.Malformed> { Envelope.decrypt(bob, dir(alice.public), c + 0) }
+    }
+
+    @Test
+    fun bundleStrictParsing() {
+        val good = BundlePayload.encode(listOf(InnerPayload("n", "a/b", byteArrayOf(1)), InnerPayload("m", "", byteArrayOf(2, 3))))
+        assertEquals(2, BundlePayload.decode(good).size)
+        for (n in 0 until good.size) expectFormat { BundlePayload.decode(good.copyOf(n)) }
+        expectFormat { BundlePayload.decode(good + 0) }
+        for (v in listOf(0, 1, 3, 101, 255)) expectFormat { BundlePayload.decode(good.copyOf().also { it[2] = v.toByte() }) }
+        expectFormat { BundlePayload.decode(good.copyOf().also { it[0] = 1 }) }
+        expectFormat { BundlePayload.decode(good.copyOf().also { it[1] = 1 }) }
+        // A huge content length (first item, offset 10) must be refused before any allocation.
+        val huge = good.copyOf().also { for (i in 10..13) it[i] = 0x7F }
+        expectFormat { BundlePayload.decode(huge) }
+    }
+
+    @Test
+    fun bundleLimitsEnforced() {
+        expect<IllegalArgumentException> { BundlePayload.encode(listOf(item)) }
+        val big = InnerPayload("b", "", ByteArray(Limits.MAX_CONTENT_BYTES.toInt()))
+        expect<IllegalArgumentException> { BundlePayload.encode(listOf(big, big, InnerPayload("c", "", ByteArray(1)))) }
+        // Exactly at the total limit round-trips.
+        val c = Envelope.encryptBundle(alice, listOf(bob.public), listOf(big, big))
+        assertTrue(c.size <= Limits.MAX_CONTAINER_BYTES)
+        assertEquals(2, Envelope.decrypt(bob, dir(alice.public), c).items.size)
     }
 
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b)

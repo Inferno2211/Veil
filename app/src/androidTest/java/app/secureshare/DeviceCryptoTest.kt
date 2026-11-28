@@ -9,6 +9,7 @@ import app.secureshare.crypto.InnerPayload
 import app.secureshare.crypto.KeyInvalidatedException
 import app.secureshare.crypto.KeystoreAead
 import app.secureshare.crypto.KnownSender
+import app.secureshare.crypto.Limits
 import app.secureshare.crypto.PrivateIdentity
 import app.secureshare.crypto.SenderDirectory
 import app.secureshare.platform.Outbox
@@ -50,6 +51,20 @@ class DeviceCryptoTest {
         } finally {
             store.destroy(); dir.deleteRecursively()
         }
+    }
+
+    /** Largest bundle, inside the app's own heap limit: guards the in-memory (non-streaming) design. */
+    @Test
+    fun largestBundleRoundTripFitsInMemory() {
+        val me = PrivateIdentity.generate()
+        val half = (Limits.MAX_BUNDLE_BYTES / 2).toInt()
+        val items = listOf(0, 1).map { n -> InnerPayload("$n.bin", "application/x-test", ByteArray(half) { (it + n).toByte() }) }
+        val c = Envelope.encryptBundle(me, listOf(me.public), items)
+        // The app holds the container while it decrypts, so keep it alive here too.
+        val d = Envelope.decrypt(me, SenderDirectory { KnownSender(me.public, "x", true, true, false) }, c)
+        assertEquals(2, d.items.size)
+        assertArrayEquals(items[1].content, d.items[1].content)
+        assertTrue(c.size > Limits.MAX_BUNDLE_BYTES)
     }
 
     @Test

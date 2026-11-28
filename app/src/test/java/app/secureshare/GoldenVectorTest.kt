@@ -12,8 +12,8 @@ import app.secureshare.crypto.toHex
 import com.google.crypto.tink.InsecureSecretKeyAccess
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import java.io.File
-import java.security.MessageDigest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -24,18 +24,16 @@ import org.junit.Test
  * The keysets in that directory are DUMMY TEST KEYS, generated only for this fixture. They are
  * stored in cleartext on purpose and must never be used for anything else.
  *
- * Regenerate (only when intentionally creating a new format version):
- *   SECURESHARE_GEN_GOLDEN=1 gradlew testDebugUnitTest --tests '*GoldenVectorTest*'
+ * The generator only creates a fixture that does not exist yet, and never rewrites v1. For a new format
+ * version, add a new directory and file, then run:
+ *   SECURESHARE_GEN_GOLDEN=1 gradlew testDebugUnitTest --tests '*GoldenVectorTest*' --rerun
  */
 class GoldenVectorTest {
     private val dir = File("src/test/resources/golden/v1")
     private val plaintext = "SecureShare golden vector v1 — test data only.\n".toByteArray()
 
-    private fun save(name: String, id: PrivateIdentity) {
-        listOf("hpke" to id.hpkeKeyset, "sig" to id.signKeyset, "data" to id.dataKeyset).forEach { (k, h) ->
-            File(dir, "$name.$k.keyset").writeBytes(TinkProtoKeysetFormat.serializeKeyset(h, InsecureSecretKeyAccess.get(), com.google.crypto.tink.RegistryConfiguration.get()))
-        }
-    }
+    private val bundle = File("src/test/resources/golden/v2/alice-to-bob-bundle.ssenc")
+    private val second = byteArrayOf(0, 1, 2, 3, -1)
 
     private fun load(name: String): PrivateIdentity {
         Suite1.register()
@@ -46,23 +44,39 @@ class GoldenVectorTest {
     @Test
     fun generateIfRequested() {
         assumeTrue(System.getenv("SECURESHARE_GEN_GOLDEN") == "1")
-        dir.mkdirs()
-        val alice = PrivateIdentity.generate()
-        val bob = PrivateIdentity.generate()
-        save("alice", alice); save("bob", bob)
-        val c = Envelope.encrypt(alice, listOf(bob.public, alice.public), InnerPayload("golden.txt", "text/plain", plaintext))
-        File(dir, "alice-to-bob.ssenc").writeBytes(c)
-        File(dir, "README.txt").writeText(
-            "DUMMY TEST KEYS ONLY - generated for SecureShare format v1 golden vectors. Never use for real data.\n" +
-                "alice identity: ${alice.public.toText()}\nbob identity:   ${bob.public.toText()}\n" +
-                "container plaintext SHA-256: ${MessageDigest.getInstance("SHA-256").digest(plaintext).toHex()}\n"
+        assumeTrue("fixture exists; never overwritten", !bundle.exists())
+        // Reuses the v1 dummy keys. Only the new container is written.
+        val alice = load("alice")
+        val bob = load("bob")
+        bundle.parentFile!!.mkdirs()
+        bundle.writeBytes(
+            Envelope.encryptBundle(
+                alice, listOf(bob.public, alice.public),
+                listOf(InnerPayload("golden.txt", "text/plain", plaintext), InnerPayload("two.bin", "", second)),
+            ),
         )
+    }
+
+    @Test
+    fun goldenBundleStillDecrypts() {
+        val alice = load("alice")
+        val bob = load("bob")
+        val container = bundle.readBytes()
+        assertEquals(2, container[8].toInt()); assertEquals(1, container[9].toInt())
+        val senders = SenderDirectory { sid -> if (sid.contentEquals(alice.public.id)) KnownSender(alice.public, "alice", true, false, false) else null }
+        for (r in listOf(bob, alice)) {
+            val items = Envelope.decrypt(r, senders, container).items
+            assertEquals(listOf("golden.txt", "two.bin"), items.map { it.name })
+            assertEquals(listOf("text/plain", ""), items.map { it.mime })
+            assertEquals(plaintext.toHex(), items[0].content.toHex())
+            assertEquals(second.toHex(), items[1].content.toHex())
+        }
     }
 
     @Test
     fun goldenContainerStillDecrypts() {
         val f = File(dir, "alice-to-bob.ssenc")
-        assumeTrue("golden fixture missing", f.isFile)
+        assertTrue("golden fixture missing", f.isFile) // a missing fixture must fail, not skip
         val alice = load("alice")
         val bob = load("bob")
         val container = f.readBytes()

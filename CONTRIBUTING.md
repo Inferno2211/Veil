@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for helping! A few ground rules keep Veil small and safe:
+Thanks for helping! Start with [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (setup and change recipes) and
+[AGENTS.md](AGENTS.md) (the review rules). A few ground rules keep Veil small and safe:
 
 - **Keep it offline.** No INTERNET permission, analytics, crash reporters, ads or network libraries.
 - **Keep dependencies minimal.** Explain any new dependency in the PR.

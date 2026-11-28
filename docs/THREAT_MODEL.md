@@ -20,6 +20,7 @@ high-sensitivity material until it has been reviewed by someone other than its a
 
 ## What it does NOT protect against
 * Metadata: WhatsApp/Telegram/email still see who talks to whom, when, and approximate file size.
+  A bundle hides how many files it holds, but its version byte shows that it is a bundle.
   The container also exposes recipient count and recipient/sender key IDs (linkable across files).
 * Original files: gallery originals, cloud photo backups, thumbnails made by other apps.
 * Recipients: an authorised recipient can save, export, screenshot (with another camera) or forward plaintext.

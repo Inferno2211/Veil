@@ -2,7 +2,17 @@ package app.secureshare.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,7 +52,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.secureshare.crypto.DecryptError
+import app.secureshare.crypto.FormatException
+import app.secureshare.crypto.InnerPayload
+import app.secureshare.crypto.Limits
+import app.secureshare.crypto.strictUtf8
 import app.secureshare.platform.FileNames
+import app.secureshare.platform.SafeImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun EncryptScreen(a: Actions) {
@@ -50,7 +67,8 @@ fun EncryptScreen(a: Actions) {
     val contacts by a.vm.session.contacts.collectAsState()
     val settings by a.vm.session.settings.state.collectAsState()
     val busy = st.busy.value
-    val totalSize = st.items.sumOf { it.size ?: 0L }
+    val totalSize = st.knownSize
+    val bundle = st.bundling
     val unknownSizes = st.items.any { it.size == null }
 
     ScreenScaffold("Encrypt", a.snackbar, onBack = { if (!busy) a.vm.back() }) {
@@ -61,7 +79,21 @@ fun EncryptScreen(a: Actions) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (st.items.size > 1) Text("Each item becomes its own encrypted document.", style = MaterialTheme.typography.bodySmall)
+        if (st.items.size > 1) {
+            val tooBig = st.tooBigForOneFile
+            Group {
+                SwitchRow(
+                    "Send as one file",
+                    when {
+                        tooBig -> "Over ${FileNames.humanSize(Limits.MAX_BUNDLE_BYTES)} in total, so each item is sent separately."
+                        bundle -> "All ${st.items.size} items in one encrypted document. The recipient needs Veil 0.3 or later."
+                        else -> "Off: each item becomes its own encrypted document."
+                    },
+                    checked = bundle,
+                    enabled = !tooBig && !busy && st.outputs.isEmpty(),
+                ) { st.asOneFile.value = it }
+            }
+        }
 
         SectionTitle("Recipients")
         if (contacts.isEmpty()) {
@@ -104,11 +136,17 @@ fun EncryptScreen(a: Actions) {
         if (busy) {
             val (done, total) = st.progress.value
             LinearProgressIndicator(progress = { if (total == 0) 0f else done / total.toFloat() }, modifier = Modifier.fillMaxWidth())
-            Text("Encrypting ${done + 1} of $total…")
+            Text(
+                when {
+                    done >= total -> "Encrypting…"
+                    bundle -> "Adding ${done + 1} of $total…"
+                    else -> "Encrypting ${done + 1} of $total…"
+                },
+            )
             OutlinedButton(onClick = { a.vm.cancelEncrypt() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
         } else if (st.outputs.isNotEmpty()) {
             InfoCard(
-                title = "Encrypted ${st.outputs.size} file(s)",
+                title = if (bundle) "Encrypted ${st.items.size} items into one file" else "Encrypted ${st.outputs.size} file(s)",
                 text = "In WhatsApp (or any app), choose the chat yourself and send it as a document. " +
                     "Veil does not pick or verify the chat recipient. Only the people you selected here can decrypt it.",
             )
@@ -134,7 +172,9 @@ fun EncryptScreen(a: Actions) {
 @Composable
 fun DecryptScreen(a: Actions) {
     val st = a.vm.decrypt
-    var confirmExport by remember { mutableStateOf(false) }
+    // The files awaiting the "unencrypted copy" confirmation.
+    // Keyed on the result so a dialog opened for one file never returns for another.
+    var confirmExport by remember(st.result.value) { mutableStateOf<List<InnerPayload>?>(null) }
     ScreenScaffold("Decrypt", a.snackbar, onBack = { a.vm.back() }) {
         if (st.busy.value) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -159,46 +199,107 @@ fun DecryptScreen(a: Actions) {
                 s.verified -> InfoCard("Signed by “${s.label}” (verified). Not modified.")
                 else -> InfoCard("Signed by “${s.label}”, but you have NOT verified this contact's fingerprint.", warning = true)
             }
-            Text(MainViewModel.displayName(r), style = MaterialTheme.typography.titleMedium)
-            Text(
-                "${FileNames.humanSize(r.payload.content.size.toLong())} · ${r.payload.mime.ifEmpty { "unknown type" }} · ${r.recipientCount} recipient(s)",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            val img = st.image.value
-            val txt = st.text.value
-            when {
-                img != null -> ZoomableImage(img)
-                txt != null -> Card(Modifier.fillMaxWidth()) {
-                    Text(txt.take(20_000), fontFamily = FontFamily.Monospace, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+            val count = r.items.size
+            if (count == 1) {
+                ItemHeader(r.items[0], r.recipientCount)
+                ItemPreview(r.items[0], SafeImage.MAX_OUTPUT_PIXELS, Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 520.dp))
+                Button(onClick = { confirmExport = r.items }, modifier = Modifier.fillMaxWidth()) { Text("Save decrypted copy…") }
+            } else key(r) {
+                val pager = rememberPagerState { count }
+                Text("${pager.currentPage + 1} of $count · swipe to see more", style = MaterialTheme.typography.labelLarge)
+                // Only the visible page (and its neighbour while swiping) is composed, so only those are decoded.
+                HorizontalPager(pager, Modifier.fillMaxWidth(), pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { page ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ItemHeader(r.items[page], r.recipientCount)
+                        ItemPreview(r.items[page], PAGE_PIXELS, Modifier.fillMaxWidth().height(420.dp))
+                    }
                 }
-                else -> InfoCard("No in-app preview for this file type. You can save a copy to open it elsewhere.")
+                Button(onClick = { confirmExport = listOf(r.items[pager.currentPage]) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Save this one…")
+                }
+                FilledTonalButton(onClick = { confirmExport = r.items }, modifier = Modifier.fillMaxWidth()) { Text("Save all $count…") }
             }
-            Button(onClick = { confirmExport = true }, modifier = Modifier.fillMaxWidth()) { Text("Save decrypted copy…") }
             OutlinedButton(onClick = { a.vm.back() }, modifier = Modifier.fillMaxWidth()) { Text("Close & clear") }
         }
     }
-    val r = st.result.value
-    if (confirmExport && r != null) ConfirmDialog(
-        "Save unencrypted copy?",
-        "The saved file is NOT encrypted. Other apps, backups and cloud sync may be able to read it.",
+    val chosen = confirmExport
+    if (chosen != null) ConfirmDialog(
+        if (chosen.size == 1) "Save unencrypted copy?" else "Save ${chosen.size} unencrypted copies?",
+        "Saved files are NOT encrypted. Other apps, backups and cloud sync may be able to read them.",
         "Choose location",
-        onConfirm = { a.export(r.payload.content, MainViewModel.displayName(r), r.payload.mime) },
-        onDismiss = { confirmExport = false },
+        onConfirm = {
+            val one = chosen.singleOrNull()
+            if (one != null) a.export(one.content, MainViewModel.displayName(one), one.mime, plaintext = true) else a.exportAll(chosen)
+        },
+        onDismiss = { confirmExport = null },
     )
 }
 
 @Composable
-private fun ZoomableImage(bmp: android.graphics.Bitmap) {
+private fun ItemHeader(item: InnerPayload, recipientCount: Int) {
+    Column {
+        Text(MainViewModel.displayName(item), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            "${FileNames.humanSize(item.content.size.toLong())} · ${item.mime.ifEmpty { "unknown type" }} · $recipientCount recipient(s)",
+            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private class Preview(val image: android.graphics.Bitmap?, val text: String?)
+
+/** Decodes in memory, only while on screen. Leaving the composition drops the bitmap. */
+@Composable
+private fun ItemPreview(item: InnerPayload, maxPixels: Long, modifier: Modifier) {
+    val preview by produceState<Preview?>(null, item) {
+        value = withContext(Dispatchers.Default) {
+            val image = if (item.mime.startsWith("image/") || item.mime.isEmpty()) SafeImage.decode(item.content, maxPixels) else null
+            val text = if (image == null && item.mime.startsWith("text/") && item.content.size <= MAX_TEXT_PREVIEW) {
+                try { strictUtf8(item.content) } catch (e: FormatException) { null }
+            } else null
+            Preview(image, text)
+        }
+    }
+    val p = preview
+    when {
+        p == null -> Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        p.image != null -> ZoomableImage(p.image, modifier)
+        p.text != null -> Card(modifier) {
+            Text(
+                p.text.take(20_000), fontFamily = FontFamily.Monospace,
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp), style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        else -> Box(modifier, contentAlignment = Alignment.Center) {
+            InfoCard("No in-app preview for this file type. You can save a copy to open it elsewhere.")
+        }
+    }
+}
+
+private const val MAX_TEXT_PREVIEW = 256 * 1024
+/** Smaller than the single-image limit: two pages are decoded at once during a swipe. */
+private const val PAGE_PIXELS = 6_000_000L
+
+/** Pinch to zoom, drag to pan when zoomed. An unzoomed one-finger drag is left to the pager and page scroll. */
+@Composable
+private fun ZoomableImage(bmp: android.graphics.Bitmap, modifier: Modifier) {
     var scale by remember(bmp) { mutableFloatStateOf(1f) }
     var offset by remember(bmp) { mutableStateOf(Offset.Zero) }
     val image = remember(bmp) { bmp.asImageBitmap() }
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 520.dp).clipToBounds()
+        modifier.clipToBounds()
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .pointerInput(bmp) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 8f)
-                    offset = if (scale == 1f) Offset.Zero else offset + pan
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        if (scale > 1f || event.changes.count { it.pressed } > 1) {
+                            scale = (scale * event.calculateZoom()).coerceIn(1f, 8f)
+                            offset = if (scale == 1f) Offset.Zero else offset + event.calculatePan()
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             },
         contentAlignment = Alignment.Center,
