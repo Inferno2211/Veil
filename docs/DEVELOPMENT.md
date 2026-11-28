@@ -8,7 +8,7 @@ changes. The merge rules are in [`AGENTS.md`](../AGENTS.md). The design is in
 
 You need:
 
-- JDK 17 or later (CI uses 21).
+- JDK 17 or later.
 - Android SDK with `platforms;android-37.2` and `build-tools;36.0.0`.
 - `local.properties` with `sdk.dir=…`. Android Studio makes this file.
 
@@ -27,8 +27,9 @@ On Windows, use `gradlew.bat`. In PowerShell, write `.\gradlew`.
 | Install | `adb install -r app/build/outputs/apk/debug/app-debug.apk` |
 | APK permissions | `$ANDROID_HOME/build-tools/36.0.0/aapt2 dump permissions <apk>` |
 
-CI (`.github/workflows/build.yml`) runs `testDebugUnitTest lintDebug assembleDebug` on each push and
-pull request. CI does not run the device tests.
+There is no CI. Builds and tests run on your machine only. Run `testDebugUnitTest lintDebug` before
+each push. Do not run `connectedDebugAndroidTest` on a phone that has real data, because it can
+uninstall the app.
 
 Do not uninstall the app from a phone that has real data. An uninstall deletes the keys. A debug
 build and a release build have different signatures, so one cannot replace the other.
