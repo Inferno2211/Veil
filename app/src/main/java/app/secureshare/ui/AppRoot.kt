@@ -234,6 +234,8 @@ fun AppRoot(activity: FragmentActivity, vm: MainViewModel) {
             when (val s = vm.current) {
                 Screen.Home -> HomeScreen(actions)
                 Screen.Encrypt -> EncryptScreen(actions)
+                Screen.Note -> NoteScreen(actions)
+                Screen.Camera -> CameraScreen(actions)
                 Screen.Decrypt -> DecryptScreen(actions)
                 Screen.Contacts -> ContactsScreen(actions)
                 is Screen.ContactDetail -> ContactDetailScreen(actions, s.localId)

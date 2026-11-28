@@ -55,6 +55,7 @@ Reference documents:
 | [`docs/TESTING.md`](docs/TESTING.md) | You plan verification |
 | [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md) | You wonder why a usual library is absent |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | You prepare a release |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | You plan a new feature |
 
 ## Repo contract
 

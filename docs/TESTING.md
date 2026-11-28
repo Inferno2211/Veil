@@ -62,6 +62,13 @@ placeholder, and leaves an existing file chosen for overwrite untouched.
 Not tested: pinch zoom inside the pager, sharing a bundle through a chat app, a real phone,
 the release (R8) build on a device, dark theme.
 
+## Emulator run for 0.4.0 (2026-11-28, debug build without FLAG_SECURE)
+- [x] Text note: typed, encrypted, opened; the draft is empty after leaving the screen.
+- [x] Camera: two photos in memory, no file in `files/` or DCIM before encryption; sent as one bundle.
+- [x] Full screen: opens on tap, swipe, double-tap zoom, Back closes it only.
+- [x] Lock with a note draft or a photo on screen: both are gone after unlock.
+- [x] Signed 0.4.0 installed over 0.2.0/0.3.0 on a real phone and launches. Features not yet tried by hand there.
+
 ## Manual checklist (needs two physical phones — not yet done)
 - [ ] Both phones: create identity with protection on; check Settings → Keystore level.
 - [ ] Pair both ways via QR scan; compare fingerprints aloud; mark verified.

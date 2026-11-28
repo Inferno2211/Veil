@@ -8,7 +8,8 @@ import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 
-class InputInfo(val uri: Uri, val displayName: String, val size: Long?, val mime: String?)
+/** Something to encrypt: a content URI, or [inMemory] plaintext made inside Veil (note, camera photo). */
+class InputInfo(val uri: Uri?, val displayName: String, val size: Long?, val mime: String?, val inMemory: ByteArray? = null)
 
 sealed class ReadError(message: String) : Exception(message) {
     class Unsupported : ReadError("Unsupported source. Only files shared by other apps (content://) can be opened.")

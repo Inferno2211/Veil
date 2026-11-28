@@ -244,6 +244,10 @@ fun HomeScreen(a: Actions) {
             SectionTitle("Send")
             ActionCard("Veil photos & videos", "Pick from your gallery", VeilIcons.Photo, a::pickMedia, highlighted = true)
             ActionCard("Veil files", "Documents, PDFs, anything up to 25 MiB", VeilIcons.File, a::pickFiles)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                TileButton("Take photo", VeilIcons.Camera, { a.vm.navigate(Screen.Camera) }, Modifier.weight(1f))
+                TileButton("Text note", VeilIcons.Edit, { a.vm.navigate(Screen.Note) }, Modifier.weight(1f))
+            }
             SectionTitle("Receive")
             ActionCard("Open a veiled file", "A .ssenc file someone sent you", VeilIcons.LockOpen, a::pickEncrypted)
             Text(

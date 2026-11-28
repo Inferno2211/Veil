@@ -30,6 +30,8 @@ import kotlinx.coroutines.withContext
 sealed interface Screen {
     data object Home : Screen
     data object Encrypt : Screen
+    data object Note : Screen
+    data object Camera : Screen
     data object Decrypt : Screen
     data object Contacts : Screen
     data class ContactDetail(val localId: String) : Screen
@@ -93,6 +95,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val import = ImportState()
     val snackbar = mutableStateOf<String?>(null)
 
+    /** Plaintext made inside Veil. Memory only; cleared when the screen is left and on lock. */
+    val note = mutableStateOf("")
+    val captures = mutableStateListOf<ByteArray>()
+
     /** True while an inbound share/view intent is being handled (survives process death via savedState flag). */
     var inboundHandled = false
 
@@ -120,6 +126,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (backStack.size <= 1) return false
         val leaving = backStack.removeAt(backStack.lastIndex)
         if (leaving == Screen.Decrypt) decrypt.clear()
+        if (leaving == Screen.Note) note.value = ""
+        if (leaving == Screen.Camera) captures.clear()
         if (leaving == Screen.ImportContact || leaving == Screen.Contacts) {
             val keep = if (leaving == Screen.ImportContact) import.replaceTarget.value else null
             import.clear(); import.replaceTarget.value = keep
@@ -134,6 +142,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         decrypt.clear()
         if (pendingExport?.plaintext == true) { pendingExport = null; exportDropped = true }
         if (pendingPlainFiles.isNotEmpty()) { pendingPlainFiles = emptyList(); exportDropped = true }
+        // Notes and camera photos are plaintext too. References are dropped, not zeroed: a running
+        // encryption may still be reading them.
+        if (note.value.isNotEmpty() || captures.isNotEmpty() || encrypt.items.any { it.inMemory != null }) {
+            encryptJob?.cancel()
+            note.value = ""
+            captures.clear()
+            resetEncrypt()
+            home()
+        }
         if (current == Screen.Decrypt) home()
     }
 
@@ -176,6 +193,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun encryptInMemory(items: List<InputInfo>) {
+        if (encrypt.busy.value) { snackbar.value = BUSY_MESSAGE; return }
+        resetEncrypt()
+        encrypt.items.addAll(items)
+        navigate(Screen.Encrypt)
+    }
+
+    private fun inMemory(name: String, mime: String, bytes: ByteArray) = InputInfo(null, name, bytes.size.toLong(), mime, bytes)
+
+    fun encryptNote() {
+        if (note.value.isBlank()) return
+        encryptInMemory(listOf(inMemory("note.txt", "text/plain", note.value.toByteArray(Charsets.UTF_8))))
+    }
+
+    /** [takenBy] is the identity that was unlocked when the shutter was pressed. */
+    fun addCapture(jpeg: ByteArray, takenBy: Any?) {
+        // The callback can arrive after a lock or after the user left the camera: drop the photo then.
+        if (takenBy == null || session.identity !== takenBy || current != Screen.Camera) return
+        val total = captures.sumOf { it.size.toLong() } + jpeg.size
+        if (captures.size >= MAX_ITEMS || jpeg.size > Limits.MAX_CONTENT_BYTES || total > Limits.MAX_BUNDLE_BYTES) {
+            snackbar.value = "That photo does not fit. Send the ones you have first."
+        } else captures.add(jpeg)
+    }
+
+    fun encryptCaptures() =
+        encryptInMemory(captures.mapIndexed { i, jpeg -> inMemory("veil-photo-${i + 1}.jpg", "image/jpeg", jpeg) })
+
     fun recipients(): List<PublicIdentity> {
         val contacts = session.contacts.value.filter { it.localId in encrypt.selected }
         val me = session.identity?.public
@@ -199,7 +243,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 withContext(Dispatchers.IO) {
                     fun read(item: InputInfo): InnerPayload {
-                        val bytes = session.uriReader.readBounded(item.uri, Limits.MAX_CONTENT_BYTES)
+                        // A copy: the payload is zeroed after use, and the user may encrypt the source again.
+                        val bytes = item.inMemory?.copyOf()
+                            ?: session.uriReader.readBounded(item.uri ?: throw ReadError.Unavailable(), Limits.MAX_CONTENT_BYTES)
                         return InnerPayload(InnerPayload.clampName(item.displayName), InnerPayload.clampMime(item.mime), bytes)
                     }
                     if (bundle) {
@@ -367,6 +413,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_ITEMS = 20
+        /** The viewer shows at most this many characters of a text file. */
+        const val MAX_NOTE_CHARS = 20_000
         private const val BUSY_MESSAGE = "Finish or cancel the current encryption first."
         fun displayName(item: InnerPayload) = FileNames.sanitize(item.name)
     }

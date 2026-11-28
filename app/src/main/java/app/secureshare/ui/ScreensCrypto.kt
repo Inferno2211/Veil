@@ -1,18 +1,13 @@
 package app.secureshare.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,18 +31,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -175,6 +163,19 @@ fun DecryptScreen(a: Actions) {
     // The files awaiting the "unencrypted copy" confirmation.
     // Keyed on the result so a dialog opened for one file never returns for another.
     var confirmExport by remember(st.result.value) { mutableStateOf<List<InnerPayload>?>(null) }
+    val shown = st.result.value
+    // One pager position for the inline view and the full-screen viewer, fresh for each result.
+    val pager = key(shown) { rememberPagerState { shown?.items?.size ?: 0 } }
+    var fullScreen by remember(shown) { mutableStateOf(false) }
+    if (shown != null && fullScreen) {
+        FullScreenViewer(pager, onClose = { fullScreen = false }) { page ->
+            ItemPreview(
+                shown.items[page], if (shown.items.size == 1) SafeImage.MAX_OUTPUT_PIXELS else PAGE_PIXELS,
+                Modifier.fillMaxSize(), imageModifier = Modifier.fillMaxSize(),
+            )
+        }
+        return
+    }
     ScreenScaffold("Decrypt", a.snackbar, onBack = { a.vm.back() }) {
         if (st.busy.value) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -202,16 +203,18 @@ fun DecryptScreen(a: Actions) {
             val count = r.items.size
             if (count == 1) {
                 ItemHeader(r.items[0], r.recipientCount)
-                ItemPreview(r.items[0], SafeImage.MAX_OUTPUT_PIXELS, Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 520.dp))
+                ItemPreview(
+                    r.items[0], SafeImage.MAX_OUTPUT_PIXELS, Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 520.dp),
+                    onTapImage = { fullScreen = true },
+                )
                 Button(onClick = { confirmExport = r.items }, modifier = Modifier.fillMaxWidth()) { Text("Save decrypted copy…") }
-            } else key(r) {
-                val pager = rememberPagerState { count }
+            } else {
                 Text("${pager.currentPage + 1} of $count · swipe to see more", style = MaterialTheme.typography.labelLarge)
                 // Only the visible page (and its neighbour while swiping) is composed, so only those are decoded.
                 HorizontalPager(pager, Modifier.fillMaxWidth(), pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { page ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ItemHeader(r.items[page], r.recipientCount)
-                        ItemPreview(r.items[page], PAGE_PIXELS, Modifier.fillMaxWidth().height(420.dp))
+                        ItemPreview(r.items[page], PAGE_PIXELS, Modifier.fillMaxWidth().height(420.dp), onTapImage = { fullScreen = true })
                     }
                 }
                 Button(onClick = { confirmExport = listOf(r.items[pager.currentPage]) }, modifier = Modifier.fillMaxWidth()) {
@@ -250,7 +253,13 @@ private class Preview(val image: android.graphics.Bitmap?, val text: String?)
 
 /** Decodes in memory, only while on screen. Leaving the composition drops the bitmap. */
 @Composable
-private fun ItemPreview(item: InnerPayload, maxPixels: Long, modifier: Modifier) {
+private fun ItemPreview(
+    item: InnerPayload,
+    maxPixels: Long,
+    modifier: Modifier,
+    imageModifier: Modifier = Modifier.fillMaxWidth(),
+    onTapImage: (() -> Unit)? = null,
+) {
     val preview by produceState<Preview?>(null, item) {
         value = withContext(Dispatchers.Default) {
             val image = if (item.mime.startsWith("image/") || item.mime.isEmpty()) SafeImage.decode(item.content, maxPixels) else null
@@ -263,7 +272,12 @@ private fun ItemPreview(item: InnerPayload, maxPixels: Long, modifier: Modifier)
     val p = preview
     when {
         p == null -> Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        p.image != null -> ZoomableImage(p.image, modifier)
+        // Full screen (no tap action) is black; inline previews get a soft frame.
+        p.image != null -> ZoomableImage(
+            p.image,
+            if (onTapImage != null) modifier.background(MaterialTheme.colorScheme.surfaceVariant) else modifier,
+            imageModifier, onTapImage,
+        )
         p.text != null -> Card(modifier) {
             Text(
                 p.text.take(20_000), fontFamily = FontFamily.Monospace,
@@ -279,36 +293,3 @@ private fun ItemPreview(item: InnerPayload, maxPixels: Long, modifier: Modifier)
 private const val MAX_TEXT_PREVIEW = 256 * 1024
 /** Smaller than the single-image limit: two pages are decoded at once during a swipe. */
 private const val PAGE_PIXELS = 6_000_000L
-
-/** Pinch to zoom, drag to pan when zoomed. An unzoomed one-finger drag is left to the pager and page scroll. */
-@Composable
-private fun ZoomableImage(bmp: android.graphics.Bitmap, modifier: Modifier) {
-    var scale by remember(bmp) { mutableFloatStateOf(1f) }
-    var offset by remember(bmp) { mutableStateOf(Offset.Zero) }
-    val image = remember(bmp) { bmp.asImageBitmap() }
-    Box(
-        modifier.clipToBounds()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .pointerInput(bmp) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        if (scale > 1f || event.changes.count { it.pressed } > 1) {
-                            scale = (scale * event.calculateZoom()).coerceIn(1f, 8f)
-                            offset = if (scale == 1f) Offset.Zero else offset + event.calculatePan()
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            bitmap = image, contentDescription = "Decrypted image", contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth().graphicsLayer {
-                scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
-            },
-        )
-    }
-}
